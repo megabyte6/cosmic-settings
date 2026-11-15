@@ -113,6 +113,8 @@ impl page::Page<crate::pages::Message> for Page {
             self.shortcuts_config = cosmic_settings_config::shortcuts::context().ok();
         }
 
+        let shortcuts_config = self.shortcuts_config.clone();
+
         let (task, on_enter_handle) = Task::future(async move {
             // Wait for previous copy operation to complete.
             if let Some(handle) = config_update_handle {
@@ -140,6 +142,16 @@ impl page::Page<crate::pages::Message> for Page {
                 load_terminal_apps(&list, &assocs).await,
                 load_defaults(&list, &assocs, &["text/plain"]),
             ];
+
+            // Keep the terminal shortcut in sync with the default terminal, in
+            // case the default was set elsewhere or the shortcut config was
+            // lost or reset.
+            let terminal = &apps[DROPDOWN_TERMINAL];
+            if let Some(config) = shortcuts_config.as_ref()
+                && let Some(appid) = terminal.selected.and_then(|id| terminal.app_ids.get(id))
+            {
+                assign_default_terminal(config, appid);
+            }
 
             Message::Update(Arc::new(CachedMimeApps {
                 apps,
@@ -402,6 +414,15 @@ fn assign_default_terminal(config: &cosmic_config::Config, appid: &str) {
         if let Ok(desktop_entry) = desktop_entry
             && let Some(exec) = desktop_entry.exec()
         {
+            let current = config
+                .get::<SystemActions>("system_actions")
+                .ok()
+                .and_then(|actions| actions.get(&System::Terminal).cloned());
+
+            if current.as_deref() == Some(exec) {
+                return;
+            }
+
             actions.insert(System::Terminal, String::from(exec));
 
             if let Err(why) = config.set("system_actions", actions) {
